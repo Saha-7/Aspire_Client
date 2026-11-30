@@ -7,7 +7,6 @@
 // ─────────────────────────────────────────────────────────────
 
 import { useRef, useState, useEffect } from "react";
-import RecalculateButton from "./RecalculateButton";
 import AlertBell from "./Alertbell";
 
 export const VIEW = {
@@ -29,8 +28,6 @@ export default function Header({
   onRefresh,
   currentLoading,
   lastRefreshed,
-  showInternalView,
-  onRecalcDone,
   onAlertTakeAction,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -371,9 +368,6 @@ export default function Header({
             </svg>
             Refresh
           </button>
-
-          {/* Recalculate — only for the main (non-internal) recommendation view */}
-          {!showInternalView && <RecalculateButton onDone={onRecalcDone} />}
 
           {/* Alerts bell */}
           <AlertBell
