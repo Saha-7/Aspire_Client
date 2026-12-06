@@ -387,6 +387,34 @@ export async function fetchAppSetting(key) {
   return response.data.data;
 }
 
+// ── Automated scraping switches ───────────────────────────────
+// Global: { enabled, updatedAt, updatedBy, running: { kind, until } | null }
+export async function getAutoScrape() {
+  const response = await axios.get(`${BASE_URL}/scraper/auto-scrape`, { withCredentials: true });
+  return response.data.data;
+}
+
+export async function setAutoScrape(enabled) {
+  const response = await axios.put(`${BASE_URL}/scraper/auto-scrape`, { enabled }, { withCredentials: true });
+  return response.data.data;
+}
+
+// Per category: changes only IsScrapEnabled.
+export async function setCategoryScrapeEnabled(categoryName, enabled) {
+  const response = await axios.patch(
+    `${BASE_URL}/category-settings/${encodeURIComponent(categoryName)}/scrape-enabled`,
+    { enabled },
+    { withCredentials: true }
+  );
+  return response.data.data;
+}
+
+// Background job run history (syncs, scheduler, watchdog).
+export async function getSystemHealth() {
+  const response = await axios.get(`${BASE_URL}/system-health`, { withCredentials: true });
+  return response.data.data;
+}
+
 export async function updateAppSetting(key, value) {
   const response = await axios.put(
     `${BASE_URL}/app-settings/${key}`,
@@ -483,7 +511,7 @@ export async function downloadInsightsExportCsv({ alertType, category = null, br
 
 
 export async function fetchTakeActionContext(skuId) {
-  const response = await axios.get(`${BASE_URL}/insights/take-action/${skuId}`, { withCredentials: true });
+  const response = await axios.get(`${BASE_URL}/insights/take-action/${encodeURIComponent(skuId)}`, { withCredentials: true });
   return response.data.data; // { skuId, title, category, pp, sp, recommendedSP, lowestCompetitorPrice, competitorPriceAsOf }
 }
 

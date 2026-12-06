@@ -16,6 +16,7 @@
 
 import { useState, useRef } from 'react';
 import { downloadPPTemplate, validateBulkPP, bulkUpdatePP, fetchStockSnapshot, bulkUpdateStock } from '../services/api';
+import { normalizeSKU } from '../utils/sku';
 
 // ── Stage constants ───────────────────────────────────────────
 const STAGE = { UPLOAD: 'upload', PREVIEW: 'preview', DONE: 'done' };
@@ -125,7 +126,10 @@ function parseCSV(text) {
   const rows = [];
   for (let i = 1; i < lines.length; i++) {
     const parts = splitCSVLine(lines[i]);
-    const rawSKU = cleanCell(parts[0]);
+    // SKU: same cleaning as InternalProducts (keeps ™, turns Greek look-alikes
+    // into Latin) — cleanCell would delete ™ and Greek letters, so the SKU
+    // would no longer be found.
+    const rawSKU = normalizeSKU(parts[0]);
     const rawPP  = cleanCell(parts[1]);
     const stock  = {};
     for (const loc of locations) stock[loc.name] = cleanCell(parts[loc.idx]);
