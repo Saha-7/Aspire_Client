@@ -19,6 +19,9 @@ import CategoryMappingTab from './CategoryMappingTab';
 import SalespersonMappingTab from './SalespersonMappingTab';
 import BusinessVariablesTab from './BusinessVariablesTab';
 import GlobalCostsControl from './GlobalCostsControl';
+import AutoScrapeControl from './AutoScrapeControl';
+import SystemHealthTab from './SystemHealthTab';
+import Toggle from './Toggle';
 import { useToast } from '../context/ToastContext';
 import {
   fetchCategorySettings,
@@ -31,6 +34,7 @@ import {
   getActiveScraperJobs,
   fetchAppSetting,
   updateAppSetting,
+  setCategoryScrapeEnabled,
 } from '../services/api';
 
 // ── System-wide defaults ──────────────────────────────────────
@@ -41,7 +45,7 @@ const SYSTEM_DEFAULTS = {
   PPLookbackDays : 15,
 };
 
-const TABS = { BUSINESS: 'business', SCRAPING: 'scraping', MAPPING: 'mapping' };
+const TABS = { BUSINESS: 'business', SCRAPING: 'scraping', MAPPING: 'mapping', SALES_MAP: 'salesmap', SYSTEM: 'system' };
 const STATUS = { IDLE: 'idle', SAVING: 'saving', SAVED: 'saved', ERROR: 'error' };
 
 // Keep in sync with COMPLETED_LOCK_HOURS in api_server.js
@@ -587,18 +591,21 @@ function ScraperControl({ user, settingsData = [] }) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Scraping Config Row (unchanged)
+// Scraping Config Row
+//   • The switch is this category's AUTOMATED scraping on/off. It saves at once.
+//     It only takes effect while the global "Automated scraping" switch is ON.
+//   • Edit changes the frequency only (other category settings are left untouched).
 // ─────────────────────────────────────────────────────────────
-function ScrapingRow({ row, onSaved }) {
+function ScrapingRow({ row, onSaved, globalOn }) {
+  const { showToast } = useToast();
   const [editing, setEditing]   = useState(false);
   const [freqVal, setFreqVal]   = useState('');
-  const [enabled, setEnabled]   = useState(true);
   const [status, setStatus]     = useState(STATUS.IDLE);
   const [errMsg, setErrMsg]     = useState('');
+  const [toggling, setToggling] = useState(false);
 
   function handleEdit() {
     setFreqVal(row.ScrapFreqDays ?? 7);
-    setEnabled(row.IsScrapEnabled ?? true);
     setEditing(true);
     setStatus(STATUS.IDLE);
     setErrMsg('');
@@ -620,15 +627,7 @@ function ScrapingRow({ row, onSaved }) {
     setErrMsg('');
 
     try {
-      const payload = {
-        GST           : row.GST,
-        CostOfBusiness: row.CostOfBusiness,
-        ProfitMargin  : row.ProfitMargin,
-        ScrapFreqDays : freq,
-        IsScrapEnabled: enabled,
-      };
-
-      const updated = await updateCategorySettings(row.CategoryName, payload);
+      const updated = await updateCategorySettings(row.CategoryName, { ScrapFreqDays: freq });
       setEditing(false);
       setStatus(STATUS.SAVED);
       onSaved(updated);
@@ -639,28 +638,39 @@ function ScrapingRow({ row, onSaved }) {
     }
   }
 
+  async function handleToggle(next) {
+    setToggling(true);
+    try {
+      await setCategoryScrapeEnabled(row.CategoryName, next);
+      onSaved({ CategoryName: row.CategoryName, IsScrapEnabled: next });
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: `Could not turn ${next ? 'on' : 'off'} ${row.CategoryName}`,
+        message: err?.response?.data?.error || err.message || 'Something went wrong. Please try again.',
+      });
+    } finally {
+      setToggling(false);
+    }
+  }
+
   const isEnabled = row.IsScrapEnabled === true || row.IsScrapEnabled === 1;
+  const effective = isEnabled && globalOn;
 
   return (
     <tr className="border-b border-slate-800 hover:bg-slate-800/30 transition-colors">
       <td className="px-4 py-3 text-left">
-        <span className="font-medium text-slate-200 text-sm">{row.CategoryName}</span>
+        <span className={`font-medium text-sm ${effective ? 'text-slate-200' : 'text-slate-400'}`}>{row.CategoryName}</span>
       </td>
       <td className="px-4 py-3 text-center">
-        {editing ? (
-          <button onClick={() => setEnabled(v => !v)}
-            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${enabled ? 'bg-emerald-600' : 'bg-slate-600'}`}>
-            <span className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${enabled ? 'translate-x-4' : 'translate-x-1'}`} />
-          </button>
-        ) : (
-          <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium
-            ${isEnabled
-              ? 'bg-emerald-900/50 text-emerald-400 border border-emerald-700/60'
-              : 'bg-slate-700/50 text-slate-500 border border-slate-600/60'
-            }`}>
-            {isEnabled ? '● Active' : '○ Paused'}
+        <div className="flex flex-col items-center gap-1">
+          <Toggle checked={isEnabled} onChange={handleToggle} disabled={toggling}
+            label={`Automated scraping for ${row.CategoryName}`}
+            title={!globalOn && isEnabled ? 'ON for this category, but automated scraping is OFF globally' : undefined} />
+          <span className={`text-[10px] ${effective ? 'text-emerald-400' : 'text-slate-500'}`}>
+            {!isEnabled ? 'Off' : globalOn ? 'On' : 'On · global off'}
           </span>
-        )}
+        </div>
       </td>
       <td className="px-4 py-3 text-center">
         {editing ? (
@@ -850,6 +860,7 @@ export default function SettingsView({ onClose, user }) {
   const [data, setData]           = useState([]);
   const [loading, setLoading]     = useState(true);
   const [error, setError]         = useState(null);
+  const [autoScrapeOn, setAutoScrapeOn] = useState(false); // global automated-scraping switch
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -958,6 +969,16 @@ export default function SettingsView({ onClose, user }) {
                   </svg>
                 ),
               },
+              {
+                key: TABS.SYSTEM,
+                label: 'System Health',
+                icon: (
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+                      d="M3 12h4l3-8 4 16 3-8h4" />
+                  </svg>
+                ),
+              },
               ...(isAdmin ? [{
                 key: TABS.SALES_MAP,
                 label: 'Salesperson Mapping',
@@ -1017,6 +1038,13 @@ export default function SettingsView({ onClose, user }) {
             {/* Global scraping activity — visible to everyone */}
             <GlobalScrapeActivityBanner />
 
+            {/* Global automated-scraping switch — overrides every category switch below */}
+            <AutoScrapeControl
+              onChange={setAutoScrapeOn}
+              enabledCount={data.filter(r => r.IsScrapEnabled === true || r.IsScrapEnabled === 1).length}
+              totalCount={data.length}
+            />
+
             {/* Run Scraper control — admin/supervisor only */}
             {canRunScraper && <ScraperControl user={user} settingsData={data} />}
 
@@ -1028,11 +1056,10 @@ export default function SettingsView({ onClose, user }) {
                   d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
               <span>
-                Controls how often the scheduler scrapes competitor prices for each category.
-                Pausing a category skips it entirely in the next scheduler run.
-                <span className="text-slate-200 font-medium"> Next scrape due</span> and
-                <span className="text-slate-200 font-medium"> Last scraped</span> timestamps
-                are updated automatically after each run.
+                A category is scraped automatically only when <span className="text-slate-200 font-medium">Automated scraping</span> above
+                is ON <span className="text-slate-200 font-medium">and</span> the category's own switch is ON. The scheduler checks every hour
+                and scrapes categories whose <span className="text-slate-200 font-medium">Next scrape due</span> has passed.
+                Manual <span className="text-slate-200 font-medium">Run Scraper</span> ignores both switches and also resets the next due date.
               </span>
             </div>
 
@@ -1040,14 +1067,14 @@ export default function SettingsView({ onClose, user }) {
               <table className="w-full text-sm border-collapse">
                 <thead>
                   <tr className="bg-slate-800/80 border-b border-slate-700">
-                    {['Category', 'Status', 'Scrape Frequency', 'Next Scrape Due', 'Last Scraped', 'Last Updated By', 'Action'].map(h => (
+                    {['Category', 'Automated scraping', 'Scrape Frequency', 'Next Scrape Due', 'Last Scraped', 'Last Updated By', 'Action'].map(h => (
                       <th key={h} className="px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider first:text-left text-center">{h}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {data.map(row => (
-                    <ScrapingRow key={row.CategoryName} row={row} onSaved={handleRowSaved} />
+                    <ScrapingRow key={row.CategoryName} row={row} onSaved={handleRowSaved} globalOn={autoScrapeOn} />
                   ))}
                 </tbody>
               </table>
@@ -1055,6 +1082,9 @@ export default function SettingsView({ onClose, user }) {
           </>
 
         )}
+
+        {/* ── System Health Tab (admin/supervisor) ── */}
+        {canManage && activeTab === TABS.SYSTEM && <SystemHealthTab />}
 
         {/* ── Category Mapping Tab ── */}
         <div style={{ display: activeTab === TABS.MAPPING ? 'block' : 'none' }}>
